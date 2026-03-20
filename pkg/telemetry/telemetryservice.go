@@ -180,6 +180,9 @@ type telemetryService struct {
 	workers    map[statsWorkerKey]*StatsWorker
 	workerList *StatsWorker
 
+	roomsMu     sync.RWMutex
+	roomsByName map[livekit.RoomName]*livekit.Room
+
 	flushMu sync.Mutex
 }
 
@@ -194,6 +197,7 @@ func NewTelemetryService(notifier webhook.QueuedNotifier, analytics AnalyticsSer
 			Logger:      logger.GetLogger(),
 		}),
 		workers: make(map[statsWorkerKey]*StatsWorker),
+		roomsByName: make(map[livekit.RoomName]*livekit.Room),
 	}
 	if t.notifier != nil {
 		t.notifier.RegisterProcessedHook(func(ctx context.Context, whi *livekit.WebhookInfo) {

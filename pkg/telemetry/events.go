@@ -43,6 +43,10 @@ func (t *telemetryService) NotifyEvent(ctx context.Context, event *livekit.Webho
 }
 
 func (t *telemetryService) RoomStarted(ctx context.Context, room *livekit.Room) {
+	t.roomsMu.Lock()
+	t.roomsByName[livekit.RoomName(room.Name)] = room
+	t.roomsMu.Unlock()
+
 	t.enqueue(func() {
 		t.NotifyEvent(ctx, &livekit.WebhookEvent{
 			Event: webhook.EventRoomStarted,
@@ -70,6 +74,10 @@ func (t *telemetryService) RoomEnded(ctx context.Context, room *livekit.Room) {
 			RoomId:    room.Sid,
 			Room:      room,
 		})
+
+		t.roomsMu.Lock()
+		delete(t.roomsByName, livekit.RoomName(room.Name))
+		t.roomsMu.Unlock()
 	})
 }
 
@@ -232,7 +240,7 @@ func (t *telemetryService) TrackPublishRequested(
 ) {
 	t.enqueue(func() {
 		prometheus.RecordTrackPublishAttempt(track.Type.String())
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		ev := newTrackEvent(livekit.AnalyticsEventType_TRACK_PUBLISH_REQUESTED, room, participantID, track)
 		if ev.Participant != nil {
 			ev.Participant.Identity = string(identity)
@@ -257,7 +265,7 @@ func (t *telemetryService) TrackPublished(
 			return
 		}
 
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		participant := &livekit.ParticipantInfo{
 			Sid:      string(participantID),
 			Identity: string(identity),
@@ -283,7 +291,7 @@ func (t *telemetryService) TrackPublishedUpdate(
 	track *livekit.TrackInfo,
 ) {
 	t.enqueue(func() {
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		t.SendEvent(ctx, newTrackEvent(livekit.AnalyticsEventType_TRACK_PUBLISHED_UPDATE, room, participantID, track))
 	})
 }
@@ -298,7 +306,7 @@ func (t *telemetryService) TrackMaxSubscribedVideoQuality(
 	maxQuality livekit.VideoQuality,
 ) {
 	t.enqueue(func() {
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		ev := newTrackEvent(livekit.AnalyticsEventType_TRACK_MAX_SUBSCRIBED_VIDEO_QUALITY, room, participantID, track)
 		ev.MaxSubscribedVideoQuality = maxQuality
 		ev.Mime = mime.String()
@@ -316,7 +324,7 @@ func (t *telemetryService) TrackSubscribeRequested(
 	t.enqueue(func() {
 		prometheus.RecordTrackSubscribeAttempt()
 
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		ev := newTrackEvent(livekit.AnalyticsEventType_TRACK_SUBSCRIBE_REQUESTED, room, participantID, track)
 		t.SendEvent(ctx, ev)
 	})
@@ -338,7 +346,7 @@ func (t *telemetryService) TrackSubscribed(
 			return
 		}
 
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		ev := newTrackEvent(livekit.AnalyticsEventType_TRACK_SUBSCRIBED, room, participantID, track)
 		ev.Publisher = publisher
 		t.SendEvent(ctx, ev)
@@ -357,7 +365,7 @@ func (t *telemetryService) TrackSubscribeFailed(
 	t.enqueue(func() {
 		prometheus.RecordTrackSubscribeFailure(err, isUserError)
 
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		ev := newTrackEvent(livekit.AnalyticsEventType_TRACK_SUBSCRIBE_FAILED, room, participantID, &livekit.TrackInfo{
 			Sid: string(trackID),
 		})
@@ -378,7 +386,7 @@ func (t *telemetryService) TrackUnsubscribed(
 		prometheus.RecordTrackUnsubscribed(track.Type.String())
 
 		if shouldSendEvent {
-			room := toMinimalRoomProto(roomID, roomName)
+			room := t.getRoomProto(roomID, roomName)
 			t.SendEvent(ctx, newTrackEvent(livekit.AnalyticsEventType_TRACK_UNSUBSCRIBED, room, participantID, track))
 		}
 	})
@@ -399,7 +407,7 @@ func (t *telemetryService) TrackUnpublished(
 			return
 		}
 
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		participant := &livekit.ParticipantInfo{
 			Sid:      string(participantID),
 			Identity: string(identity),
@@ -423,7 +431,7 @@ func (t *telemetryService) TrackMuted(
 	track *livekit.TrackInfo,
 ) {
 	t.enqueue(func() {
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		t.SendEvent(ctx, newTrackEvent(livekit.AnalyticsEventType_TRACK_MUTED, room, participantID, track))
 	})
 }
@@ -436,7 +444,7 @@ func (t *telemetryService) TrackUnmuted(
 	track *livekit.TrackInfo,
 ) {
 	t.enqueue(func() {
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		t.SendEvent(ctx, newTrackEvent(livekit.AnalyticsEventType_TRACK_UNMUTED, room, participantID, track))
 	})
 }
@@ -452,7 +460,7 @@ func (t *telemetryService) TrackPublishRTPStats(
 	stats *livekit.RTPStats,
 ) {
 	t.enqueue(func() {
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		ev := newRoomEvent(livekit.AnalyticsEventType_TRACK_PUBLISH_STATS, room)
 		ev.ParticipantId = string(participantID)
 		ev.TrackId = string(trackID)
@@ -473,7 +481,7 @@ func (t *telemetryService) TrackSubscribeRTPStats(
 	stats *livekit.RTPStats,
 ) {
 	t.enqueue(func() {
-		room := toMinimalRoomProto(roomID, roomName)
+		room := t.getRoomProto(roomID, roomName)
 		ev := newRoomEvent(livekit.AnalyticsEventType_TRACK_SUBSCRIBE_STATS, room)
 		ev.ParticipantId = string(participantID)
 		ev.TrackId = string(trackID)
@@ -488,6 +496,7 @@ func (t *telemetryService) NotifyEgressEvent(ctx context.Context, event string, 
 
 	t.NotifyEvent(ctx, &livekit.WebhookEvent{
 		Event:      event,
+		Room:       t.getRoomProto(livekit.RoomID(info.RoomId), livekit.RoomName(info.RoomName)),
 		EgressInfo: info,
 	}, opts...)
 }
@@ -533,6 +542,7 @@ func (t *telemetryService) IngressStarted(ctx context.Context, info *livekit.Ing
 	t.enqueue(func() {
 		t.NotifyEvent(ctx, &livekit.WebhookEvent{
 			Event:       webhook.EventIngressStarted,
+			Room:        t.getRoomProto("", livekit.RoomName(info.RoomName)),
 			IngressInfo: info,
 		})
 
@@ -550,6 +560,7 @@ func (t *telemetryService) IngressEnded(ctx context.Context, info *livekit.Ingre
 	t.enqueue(func() {
 		t.NotifyEvent(ctx, &livekit.WebhookEvent{
 			Event:       webhook.EventIngressEnded,
+			Room:        t.getRoomProto("", livekit.RoomName(info.RoomName)),
 			IngressInfo: info,
 		})
 
@@ -646,4 +657,14 @@ func toMinimalRoomProto(roomID livekit.RoomID, roomName livekit.RoomName) *livek
 		Sid:  string(roomID),
 		Name: string(roomName),
 	}
+}
+
+func (t *telemetryService) getRoomProto(roomID livekit.RoomID, roomName livekit.RoomName) *livekit.Room {
+	t.roomsMu.RLock()
+	room, ok := t.roomsByName[roomName]
+	t.roomsMu.RUnlock()
+	if ok {
+		return room
+	}
+	return toMinimalRoomProto(roomID, roomName)
 }
